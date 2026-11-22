@@ -207,6 +207,21 @@ export default function BuscaPage() {
           municipiosOptions={municipiosOptions}
           animaisOptions={animaisOptions}
         />
+        {resultado?.alerta && (
+          <div role="alert" style={{ marginTop: 20, marginBottom: 14,
+            padding: 16, borderRadius: 8, border: "2px solid #b45309",
+            background: "#fff7ed", color: "#78350f" }}>
+            <strong>Atenção: posto com soro a mais de 50 minutos de carro</strong>
+            <p>{resultado.alerta}</p>
+            {resultado.posto_com_soro_mais_proximo_carro && (
+              <p><strong>Referência com soro:</strong>{" "}
+                {resultado.posto_com_soro_mais_proximo_carro.ubs}{" — "}
+                {resultado.posto_com_soro_mais_proximo_carro.municipio}{" ("}
+                {resultado.posto_com_soro_mais_proximo_carro.tempo_min_carro}{" min de carro estimados)"}
+              </p>
+            )}
+          </div>
+        )}
         {resultado && <ResultList top={resultado.top} />}
         {resultado && <SearchMaps resultado={resultado} top={resultado.top} />}
       </main>

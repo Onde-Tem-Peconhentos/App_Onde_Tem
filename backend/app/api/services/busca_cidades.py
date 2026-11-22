@@ -290,7 +290,7 @@ def buscar_postos_por_cidades_e_soro(
 
     cidades_norm = {normalizar(c) for c in cidades_proximas}
 
-    postos = session.query(Posto).filter(getattr(Posto, coluna_soro) == 1).all()
+    postos = session.query(Posto).filter(Posto.tem_soro == 1, getattr(Posto, coluna_soro) == 1).all()
 
     filtrados = []
     for p in postos:
@@ -359,3 +359,106 @@ def calcular_distancias_postos_em_blocos(
         time.sleep(SLEEP_TIME)
 
     return resultados
+
+
+def buscar_postos_com_expansao(
+    session: Session,
+    animal: str,
+    origem_coords: tuple[float, float],
+    modo_ors: str,
+    api_key: str,
+    limite: int = 10,
+    cidades_por_rodada: int = 20,
+) -> tuple[list[str], list[dict]]:
+    """Pesquisa em lotes de cidades elegíveis, ordenadas por Dijkstra.
+
+    Somente cidades com ao menos um posto ativo, com o soro indicado
+    e coordenadas válidas contam para o lote inicial de dez cidades.
+    Amplia a busca se houver menos rotas válidas que o limite pedido.
+    """
+    if limite < 1 or cidades_por_rodada < 1:
+        raise ValueError("Limite e quantidade de cidades devem ser positivos.")
+
+    # Mantém o algoritmo de Dijkstra e a matriz já utilizados no projeto.
+    # top_n grande significa considerar todas as cidades ordenadas.
+    cidades_ordenadas = calcular_cidades_proximas(origem_coords, top_n=9999)
+
+    # Consulta todos os postos elegíveis uma vez, evitando novas consultas
+    # ao PostgreSQL a cada rodada de expansão.
+    postos_elegiveis = buscar_postos_por_cidades_e_soro(
+        session=session, animal=animal, cidades_proximas=cidades_ordenadas,
+    )
+    if not postos_elegiveis:
+        return [], []
+
+    municipios_com_postos = {
+        normalizar(p.municipio_nome or "") for p in postos_elegiveis
+    }
+    cidades_elegiveis = [
+        cidade for cidade in cidades_ordenadas
+        if normalizar(cidade) in municipios_com_postos
+    ]
+
+    cidades_consideradas = []
+    resultados = []
+    ids_consultados = set()
+
+    for inicio in range(0, len(cidades_elegiveis), cidades_por_rodada):
+        lote = cidades_elegiveis[inicio:inicio + cidades_por_rodada]
+        cidades_consideradas.extend(lote)
+        nomes_lote = {normalizar(cidade) for cidade in lote}
+
+        novos_postos = [
+            posto for posto in postos_elegiveis
+            if normalizar(posto.municipio_nome or "") in nomes_lote
+            and posto.id not in ids_consultados
+        ]
+        ids_consultados.update(posto.id for posto in novos_postos)
+
+        if novos_postos:
+            resultados.extend(
+                calcular_distancias_postos_em_blocos(
+                    postos=novos_postos,
+                    origem_coords=origem_coords,
+                    modo_ors=modo_ors,
+                    api_key=api_key,
+                )
+            )
+
+        # Só rotas com duração válida contam para encerrar o lote.
+        # Se o menor tempo de CARRO ainda exceder 50 min, amplia até o fim
+        # dos municípios elegíveis para evitar um falso alerta precoce.
+        validos = [r for r in resultados if tempo_roteavel(r.get("tempo_min"))]
+        if len(validos) >= limite:
+            if modo_ors != "driving-car" or any(r["tempo_min"] <= LIMITE_ALERTA_CARRO_MIN
+                                               for r in validos):
+                break
+
+    return cidades_consideradas, resultados
+
+
+# ETAPA 1: aviso informativo de deslocamento de carro; não é protocolo clínico.
+LIMITE_ALERTA_CARRO_MIN = 50.0
+
+
+def tempo_roteavel(valor) -> bool:
+    """Aceita apenas durações numéricas, finitas e não negativas."""
+    import math
+    return (isinstance(valor, (int, float)) and not isinstance(valor, bool)
+            and math.isfinite(valor) and valor >= 0)
+
+
+def avaliar_alerta_deslocamento_carro(
+    resultados: list[dict], limite_min: float = LIMITE_ALERTA_CARRO_MIN,
+) -> dict:
+    """Compara o MENOR tempo de carro encontrado com o limite de alerta.
+
+    O alerta não remove postos nem muda o tipo de atendimento apresentado.
+    """
+    tempos = [r["tempo_min"] for r in resultados
+              if tempo_roteavel(r.get("tempo_min"))]
+    melhor = min(tempos) if tempos else None
+    aviso = melhor is not None and melhor > limite_min
+    return {"alerta_deslocamento": aviso,
+            "tempo_carro_mais_proximo_min": melhor,
+            "limite_alerta_carro_min": limite_min}

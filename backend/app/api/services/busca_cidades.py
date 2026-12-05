@@ -11,6 +11,7 @@ import pandas as pd
 import requests
 from scipy.sparse.csgraph import dijkstra
 from shapely.geometry import shape
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from db.models import Posto
@@ -35,8 +36,15 @@ def normalizar(texto: str) -> str:
     )
 
 
-def identificar_coluna_soro(animal: str) -> Optional[str]:
+def identificar_colunas_soro(animal: str) -> tuple[str, ...]:
     a = normalizar(animal)
+
+    if "marrom" in a or "loxoscel" in a:
+        return ("loxoscelico",)
+    if "armadeira" in a or "foneutr" in a:
+        return ("foneutrico",)
+    if "surucucu" in a or "laquet" in a:
+        return ("laquetico",)
 
     mapa = {
         "jararaca": "botropico",
@@ -47,32 +55,30 @@ def identificar_coluna_soro(animal: str) -> Optional[str]:
         "elapidico": "elapidico",
         "escorpiao": "escorpionico",
         "escorpionico": "escorpionico",
-        "aranha": "aracnidico",
-        "aracnidico": "aracnidico",
         "taturana": "lonomico",
         "lonomia": "lonomico",
         "lagarta": "lonomico",
         "lonomico": "lonomico",
     }
 
+    if a in ("aranha", "aracnidico") or "aranh" in a or "aracn" in a:
+        return ("loxoscelico", "foneutrico")
+
     if a in mapa:
-        return mapa[a]
+        return (mapa[a],)
 
-    if "jarar" in a or "botrop" in a:
-        return "botropico"
-    if "cascav" in a or "crotal" in a:
-        return "crotalico"
-    if "coral" in a or "elap" in a:
-        return "elapidico"
-    if "escorp" in a:
-        return "escorpionico"
-    if "aranh" in a or "aracn" in a:
-        return "aracnidico"
-    if "lagart" in a or "lonom" in a or "tatur" in a:
-        return "lonomico"
+    regras = (
+        (("jarar", "botrop"), "botropico"),
+        (("cascav", "crotal"), "crotalico"),
+        (("coral", "elap"), "elapidico"),
+        (("escorp",), "escorpionico"),
+        (("lagart", "lonom", "tatur"), "lonomico"),
+    )
+    for palavras, coluna in regras:
+        if any(palavra in a for palavra in palavras):
+            return (coluna,)
 
-    return None
-
+    return ()
 
 def modo_para_ors(modo: str) -> str:
     m = normalizar(modo)
@@ -284,13 +290,13 @@ def buscar_postos_por_cidades_e_soro(
     animal: str,
     cidades_proximas: list[str],
 ) -> list[Posto]:
-    coluna_soro = identificar_coluna_soro(animal)
-    if not coluna_soro:
+    colunas_soro = identificar_colunas_soro(animal)
+    if not colunas_soro:
         raise ValueError(f"Soro para '{animal}' não mapeado no banco atual.")
 
     cidades_norm = {normalizar(c) for c in cidades_proximas}
 
-    postos = session.query(Posto).filter(Posto.tem_soro == 1, getattr(Posto, coluna_soro) == 1).all()
+    postos = session.query(Posto).filter(Posto.tem_soro == 1, or_(*(getattr(Posto, c) == 1 for c in colunas_soro))).all()
 
     filtrados = []
     for p in postos:

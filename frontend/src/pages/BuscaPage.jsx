@@ -194,7 +194,7 @@ export default function BuscaPage() {
       <Header />
       <main className={styles.main}>
         <h1 className={styles.title}>Buscar Soros</h1>
-        <p className={styles.subtitle}>Encontre a unidade de saúde mais próxima</p>
+        <p className={styles.subtitle}>Consulte unidades de saúde com rotas disponíveis</p>
         <SearchForms
           form={form}
           onChange={handleChange}
@@ -207,11 +207,29 @@ export default function BuscaPage() {
           municipiosOptions={municipiosOptions}
           animaisOptions={animaisOptions}
         />
+        {resultado && (
+          <div role="note" style={{
+            marginTop: 16,
+            padding: 12,
+            borderRadius: 8,
+            background: "#f1f5f9",
+            color: "#334155"
+          }}>
+            <strong>Limitação da busca:</strong>{" "}
+            os resultados consideram apenas unidades com
+            coordenadas cadastradas e rotas calculáveis.
+            Outras unidades podem não aparecer.
+            O tempo mais curto encontrado não garante que seja
+            o menor de toda a rede, nem confirma estoque de soro.
+            Em caso de acidente, procure atendimento de
+            urgência imediatamente.
+          </div>
+        )}
         {resultado?.alerta && (
           <div role="alert" style={{ marginTop: 20, marginBottom: 14,
             padding: 16, borderRadius: 8, border: "2px solid #b45309",
             background: "#fff7ed", color: "#78350f" }}>
-            <strong>Atenção: posto com soro a mais de 50 minutos de carro</strong>
+            <strong>Atenção: menor tempo de carro calculado supera 50 minutos</strong>
             <p>{resultado.alerta}</p>
             {resultado.posto_com_soro_mais_proximo_carro && (
               <p><strong>Referência com soro:</strong>{" "}

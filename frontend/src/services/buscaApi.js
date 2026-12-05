@@ -9,12 +9,15 @@ export async function fetchMunicipios() {
 
 export async function fetchAnimais() {
   return [
-    { label: "Serpente: Jararaca (Botrópico)", value: "Jararaca" },
-    { label: "Serpente: Cascavel (Crotálico)", value: "Cascavel" },
-    { label: "Serpente: Coral (Elapídico)", value: "Coral" },
-    { label: "Escorpião", value: "Escorpião" },
-    { label: "Aranha", value: "Aranha" },
-    { label: "Lagarta: Taturana (Lonomia)", value: "Lagarta" },
+    { label: "Serpente: Jararaca (Botr\u00f3pico)", value: "Jararaca" },
+    { label: "Serpente: Cascavel (Crot\u00e1lico)", value: "Cascavel" },
+    { label: "Serpente: Coral (Elap\u00eddico)", value: "Coral" },
+    { label: "Escorpi\u00e3o (Escorpi\u00f4nico)", value: "Escorpi\u00e3o" },
+    { label: "Aranha-marrom (Loxosc\u00e9lico)", value: "Aranha-marrom" },
+    { label: "Armadeira (Fon\u00eautrico)", value: "Armadeira" },
+    { label: "Aranha n\u00e3o identificada (confirmar atendimento)", value: "Aranha" },
+    { label: "Lagarta: Taturana (Lon\u00f4mico)", value: "Lagarta" },
+    { label: "Serpente: Surucucu (Laqu\u00e9tico)", value: "Surucucu" },
   ];
 }
 

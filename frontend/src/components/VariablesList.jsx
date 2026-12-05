@@ -1,6 +1,6 @@
 // src/components/VariablesList.jsx
 import React from "react";
-import { TODAS_COVARIAVEIS } from "../data/constants";
+import { TODAS_COVARIAVEIS } from "../data/variaveis";
 import styles from "../pages/styles/Modelos.module.css";
 
 export default function VariablesList({ variaveisSelecionadas }) {

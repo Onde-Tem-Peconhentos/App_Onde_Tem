@@ -46,6 +46,14 @@ export default function ResultList({ top }) {
                 </div>
               </div>
 
+              {item.alerta_deslocamento && (
+                <div role="note" style={{ margin: "8px 0", padding: 10,
+                  borderRadius: 6, background: "#fff7ed", color: "#78350f" }}>
+                  <strong>Deslocamento prolongado:</strong>{" "}
+                  {item.tempo_min_carro?.toFixed(1)} min estimados de carro.
+                  Procure atendimento médico imediatamente na unidade de urgência mais próxima.
+                </div>
+              )}
               {/* Badges com informações de tempo e distância calculadas via Matrix API */}
               <div className={styles.resultMeta}>
                 <div className={styles.metaBadge}>

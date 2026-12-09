@@ -106,6 +106,24 @@ export default function SearchForms({
           </div>
         </div>
 
+        {form.animal === "Aranha" && (
+          <div
+            role="note"
+            style={{
+              padding: 12,
+              marginBottom: 16,
+              borderRadius: 8,
+              background: "#fff7ed",
+              color: "#78350f",
+            }}
+          >
+            <strong>Aranha não identificada:</strong> a busca inclui
+            unidades cadastradas com soro loxoscélico ou fonêutrico.
+            Isso não confirma o estoque nem define o tratamento adequado.
+            Procure avaliação médica imediatamente.
+          </div>
+        )}
+
         <div className={styles.actions}>
           <button type="submit" className={styles.primaryButton} disabled={loading}>
             {loading ? "Buscando..." : "Buscar Unidades"}

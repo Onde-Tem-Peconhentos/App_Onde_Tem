@@ -20,7 +20,7 @@ def limpar_valor_float(valor):
 def importar_postos():
     print("Lendo arquivo CSV")
     # Lê o CSV. O pandas detecta automaticamente o cabeçalho e tipos.
-    df = pd.read_csv(DATA_DIR / "postos_organizados.csv")
+    df = pd.read_csv(DATA_DIR / "postos_atualizados_2026.csv", dtype={"CNES": str})
 
     print(f"Total de linhas no CSV: {len(df)}")
 
@@ -43,28 +43,24 @@ def importar_postos():
     # Campos booleanos/inteiros (0 ou 1)
     df_db['tem_soro'] = pd.to_numeric(df['TEM_SORO'], errors='coerce').fillna(0).astype(int)
     df_db['tipo_soro'] = df['TIPO_SORO']
-    df_db['aberto_24h'] = pd.to_numeric(df['24H'], errors='coerce').fillna(0).astype(int)
+    df_db['aberto_24h'] = None
     df_db['telefone'] = df['TELEFONE']
+    df_db['cnes'] = df['CNES'].astype('string').str.strip()
 
-    # Tratamento de Latitude/Longitude
-    # O CSV tem LATITUDE (limpa) e LAT_GOOGLE (às vezes suja/formatada estranho)
-    # Tentamos converter 'LATITUDE' primeiro. Se falhar (NaN), tentamos 'LAT_GOOGLE'.
-    lat_clean = pd.to_numeric(df['LATITUDE'], errors='coerce')
-    lat_google = pd.to_numeric(df['LAT_GOOGLE'], errors='coerce')
-    df_db['latitude'] = lat_clean.fillna(lat_google)
-
-    lon_clean = pd.to_numeric(df['LONGITUDE'], errors='coerce')
-    lon_google = pd.to_numeric(df['LON_GOOGLE'], errors='coerce')
-    df_db['longitude'] = lon_clean.fillna(lon_google)
+    # Coordenadas principais, sem fallback de testes.
+    df_db['latitude'] = pd.to_numeric(df['LATITUDE'], errors='coerce')
+    df_db['longitude'] = pd.to_numeric(df['LONGITUDE'], errors='coerce')
 
     # Soros específicos (Flags 0 ou 1)
     cols_soros = {
-        'aracnidico': 'ARACNÍDICO',
-        'botropico': 'BOTRÓPICO',
-        'crotalico': 'CROTÁLICO',
-        'elapidico': 'ELAPÍDICO',
-        'escorpionico': 'ESCORPIÔNICO',
-        'lonomico': 'LONÔMICO'
+        'botropico': 'BOTR\u00d3PICO',
+        'crotalico': 'CROT\u00c1LICO',
+        'elapidico': 'ELAP\u00cdDICO',
+        'escorpionico': 'ESCORPI\u00d4NICO',
+        'lonomico': 'LON\u00d4MICO',
+        'loxoscelico': 'LOXOSC\u00c9LICO',
+        'foneutrico': 'FON\u00caUTRICO',
+        'laquetico': 'LAQU\u00c9TICO'
     }
 
     for col_db, col_csv in cols_soros.items():
@@ -80,16 +76,14 @@ def importar_postos():
     if len(df_db) < linhas_antes:
         print(f"Aviso: {linhas_antes - len(df_db)} linhas removidas por falta de Código IBGE.")
 
-    print("Iniciando inserção no Banco de Dados...")
-
-    try:
-        # if_exists='append' adiciona os dados sem apagar a tabela
-        # index=False para não enviar o índice do Pandas como coluna
-        df_db.to_sql('postos', con=engine, if_exists='append', index=False)
-        print(f"Sucesso! {len(df_db)} postos importados para a tabela 'postos'.")
-    except Exception as e:
-        print("\nERRO CRÍTICO NA IMPORTAÇÃO:")
-        print(e)
+    # ETAPA 2: simulacao local, sem alteracoes no banco.
+    print("SIMULACAO - nenhum registro sera gravado.")
+    print("Postos preparados:", len(df_db))
+    print("Coordenadas completas:", int(
+        df_db[['latitude', 'longitude']].notna().all(axis=1).sum()
+    ))
+    print("CNES distintos:", df_db['cnes'].nunique(dropna=True))
+    return df_db
 
 
 if __name__ == "__main__":

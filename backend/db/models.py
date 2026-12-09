@@ -103,6 +103,10 @@ class Posto(Base):
     elapidico = Column(Integer)
     escorpionico = Column(Integer)
     lonomico = Column(Integer)
+    loxoscelico = Column(Integer)
+    foneutrico = Column(Integer)
+    laquetico = Column(Integer)
+    cnes = Column(String(20), index=True)
     municipio = relationship("Municipio", back_populates="postos")
 
 

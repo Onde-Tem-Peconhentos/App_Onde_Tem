@@ -1,6 +1,6 @@
 import axios from "axios";
 
-export const API_URL = "http://localhost:8000";
+export const API_URL = "/api";
 
 export async function fetchMunicipios() {
   const res = await axios.get(`${API_URL}/dashboard/municipios`);

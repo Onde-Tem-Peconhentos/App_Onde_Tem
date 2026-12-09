@@ -143,9 +143,9 @@ export default function DashboardPage() {
     const fetchFilters = async () => {
       try {
         const [resMun, resAno, resAnimal] = await Promise.all([
-          fetch("http://localhost:8000/dashboard/municipios"),
-          fetch("http://localhost:8000/dashboard/anos"),
-          fetch("http://localhost:8000/dashboard/animal"),
+          fetch("/api/dashboard/municipios"),
+          fetch("/api/dashboard/anos"),
+          fetch("/api/dashboard/animal"),
         ]);
 
         if (!resMun.ok || !resAno.ok || !resAnimal.ok)
@@ -194,7 +194,7 @@ export default function DashboardPage() {
         params.set("limite", "10");
 
         const res = await fetch(
-          `http://localhost:8000/dashboard/resumo?${params.toString()}`,
+          `/api/dashboard/resumo?${params.toString()}`,
           { signal: controller.signal },
         );
         if (!res.ok) throw new Error("Falha ao buscar dados do dashboard");

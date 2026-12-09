@@ -1,6 +1,6 @@
 import pandas as pd
 import numpy as np
-from pysus.online_data.SINAN import SINAN
+import pysus
 from sqlalchemy.orm import sessionmaker
 
 from db.models import Municipio, engine
@@ -264,21 +264,26 @@ def processa_todos_os_anos():
     finally:
         session.close()
 
-    sinan = SINAN().load()
     # Range de anos a processar
     anos = range(2007, 2026)
 
     print("\n--- Iniciando Pipeline---")
     for ano in anos:
         print(f"{ano}...", end=" ")
+
         try:
-            files = sinan.get_files("ANIM", ano)
-            if not files:
+            df_raw = pysus.ftp.sinan(
+                disease="ANIM",
+                year=ano,
+                as_dataframe=True
+            )
+
+            if df_raw is None or df_raw.empty:
                 print("Sem arq.")
                 continue
-            df_raw = sinan.download(files).to_dataframe()
-        except Exception:
-            print("Falha.")
+
+        except Exception as e:
+            print(f"Falha: {e}")
             continue
 
         df_raw.columns = df_raw.columns.str.upper().str.strip()

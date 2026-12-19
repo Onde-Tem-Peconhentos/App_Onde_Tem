@@ -141,7 +141,7 @@ def geocodificar_origem(
     else:
         raise ValueError("Tipo de entrada inválido.")
 
-    url = "https://api.openrouteservice.org/geocode/search"
+    url = "https://api.heigit.org/pelias/v1/search"
     params = {
         "api_key": api_key,
         "text": endereco_busca,
@@ -202,7 +202,7 @@ def reverse_geocodificar_origem(
 
     if api_key:
         try:
-            ors_url = "https://api.openrouteservice.org/geocode/reverse"
+            ors_url = "https://api.heigit.org/pelias/v1/reverse"
             ors_params = {
                 "api_key": api_key,
                 "point.lon": longitude,
@@ -327,7 +327,7 @@ def calcular_distancias_postos_em_blocos(
         for p in bloco:
             locations.append([float(p.longitude), float(p.latitude)])
 
-        url = f"https://api.openrouteservice.org/v2/matrix/{modo_ors}"
+        url = f"https://api.heigit.org/openrouteservice/v2/matrix/{modo_ors}"
         headers = {"Authorization": api_key, "Content-Type": "application/json"}
         payload = {
             "locations": locations,

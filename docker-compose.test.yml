@@ -1,0 +1,77 @@
+services:
+  postgres-test:
+    image: postgres:16
+    container_name: ondetem-postgres-test
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ondetem_teste
+      POSTGRES_USER: ondetem_teste
+      POSTGRES_PASSWORD: senha_teste_local
+
+    ports:
+      - "127.0.0.1:5433:5432"
+
+    volumes:
+      - postgres_test_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ondetem_teste -d ondetem_teste"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+    networks:
+      - test-network
+
+  backend-test:
+    build:
+      context: ./backend
+
+    container_name: ondetem-backend-test
+    restart: unless-stopped
+
+    environment:
+      DATABASE_URL: postgresql+psycopg2://ondetem_teste:senha_teste_local@postgres-test:5432/ondetem_teste
+      ORS_API_KEY: ${ORS_API_KEY}
+
+    ports:
+      - "127.0.0.1:8001:8000"
+
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+
+    networks:
+      test-network:
+        aliases:
+          - backend
+  frontend-test:
+    build:
+      context: ./frontend
+
+    container_name: ondetem-frontend-test
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:8081:80"
+
+    depends_on:
+      - backend-test
+
+    networks:
+      - test-network
+volumes:
+  postgres_test_data:
+
+networks:
+  test-network:
+    driver: bridge

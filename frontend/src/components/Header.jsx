@@ -95,7 +95,7 @@ export default function Header() {
               <NavLink to="/sobre" className={linkClass} onClick={closeMenu}>
                 Sobre
               </NavLink>
-              <NavLink to="/time" className={linkClass} onClick={closeMenu}>
+              <NavLink to="/nosso-time" className={linkClass} onClick={closeMenu}>
                 Nosso Time
               </NavLink>
             </nav>

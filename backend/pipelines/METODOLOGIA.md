@@ -147,10 +147,10 @@ cadência em `CADENCE_CONFIG` (`pipeline_modelagem.py`):
 
 | Cadência | Treino | Teste | Forecast |
 |---|---|---|---|
-| Mês | 2022-01 a 2025-12 | 2026-01 a 2026-04 | 2026-06 |
-| Trimestre | 2022T1 a 2024T4 | 2025T1 a 2025T4 | 2026T2 |
-| Semestre | 2022S1 a 2024S2 | 2025S1 a 2025S2 | 2026S2 |
-| Ano | 2022 a 2023 | 2024 a 2025 | 2026 |
+| Mês | 2022-01 a 2025-12 | 2026-01 a 2026-08 | 2026-09 (prevê 2026-10) |
+| Trimestre | 2022T1 a 2024T4 | 2025T1 a 2026T1 | 2026T2 (prevê 2026T3) |
+| Semestre | 2022S1 a 2024S2 | 2025S1 a 2025S2 | 2026S1 (prevê 2026S2) |
+| Ano | 2022 a 2023 | 2024 a 2025 | 2026 (prevê 2027) |
 
 O forecast é sempre gerado para um período **existente no grid** (o grid
 mensal vai até a data atual), mesmo que os dados climáticos daquele período
@@ -271,7 +271,33 @@ da observação de referência e o período sendo previsto).
   bug de escala corrigido no GWR (seção 6.2). Por isso a busca só encurta o
   eixo temporal, nunca o espacial.
 
-### 6.4 Baselines (sem hiperparâmetro)
+### 6.4 XGBoost (`modelos_modelagem/xgboost_modelo.py`)
+
+Gradient boosting de árvores de decisão. Até out/2026 era um baseline
+(`baseline_xgboost`, hiperparâmetros fixos, sem mapa nem forecast). Agora é
+um modelo de fato, selecionável no frontend como os demais (`xgboost`).
+
+- **Variáveis e imputação**: as mesmas `selected_features` e o mesmo
+  `SimpleImputer` do OLS/GWR/GTWR, para a comparação ser justa.
+- **Hiperparâmetros**: grid search (`max_depth`, `learning_rate`,
+  `n_estimators`, `min_child_weight`, 48 combinações) com **validação
+  temporal rolling-origin dentro do treino**. Cada um dos últimos 4 períodos
+  do treino é previsto por um modelo ajustado em todos os períodos
+  anteriores, e vence a combinação com menor MSE médio. Depois da escolha, o
+  modelo é reajustado com todo o treino. O teste nunca é usado na escolha.
+  Um holdout de bloco único (os 25% períodos finais) foi testado e
+  descartado: em alguns casos o erro de validação dele era
+  anticorrelacionado com o de teste. Os parâmetros escolhidos ficam em
+  `bz_previsao.xgb_params`.
+- **Interpretação (SHAP)**: como não há coeficientes, a interpretação usa
+  valores SHAP exatos (TreeSHAP nativo do xgboost, `pred_contribs=True`),
+  calculados no conjunto de teste. Para cada variável são gravados em
+  `bz_previsao.shap`: o |SHAP| médio (importância, em casos/100 mil hab.),
+  a direção (correlação entre o valor da variável e seu SHAP) e uma curva de
+  dependência resumida (SHAP médio por decil da variável). O frontend
+  mostra isso numa aba "Interpretação SHAP", exclusiva do XGBoost.
+
+### 6.5 Baselines (sem hiperparâmetro)
 
 Sempre calculados para servir de referência:
 
@@ -317,6 +343,23 @@ são convertidos em GeoJSON por `modelos_modelagem/geospatial.py`
 municípios (`modelos.sz_municipios`) e aplica uma escala de cor:
 sequencial (branco→vermelho) para incidência, divergente (azul→branco→
 vermelho) para resíduos.
+
+**Período previsto.** Todos os modelos preveem `y_next`. Então o forecast,
+calculado com as variáveis das linhas de `forecast_period` (o último período
+com dado), é a previsão do período **seguinte** a ele. O frontend exibe esse
+período seguinte (`nextPeriodo` em `frontend/src/utils/periodo.js`) e usa
+`forecast_period` como "período anterior", com os casos observados nele
+(`casos_periodo_anterior`).
+
+**Unidades (correção de 2026-10-29).** A saída dos modelos é incidência
+(/100 mil hab.). `build_geojsons`/`build_geojson_forecast` são chamados com
+`entrada="incidencia"`: `casos_observado`/`casos_predito` saem em número
+de casos e `casos_inc_*` em incidência. Antes, a incidência era tratada como
+contagem e dividida pela população de novo, o que inflava os casos previstos
+e distorcia o ranking por incidência. O padrão `entrada="casos"` preserva o
+comportamento original para o pipeline legado. No mapa de teste
+(`_build_test_geo`), o observado passou de `y_t` para `y_next`, o mesmo
+período do predito.
 
 ---
 

@@ -1,0 +1,304 @@
+================================================================================
+ PIPELINE DE MODELAGEM — ONDE TEM PEÇONHENTOS
+ Obtenção dos dados + ajuste dos modelos
+================================================================================
+
+Objetivo: prever, por município de SP e por período (mês / trimestre /
+semestre / ano), a incidência de acidentes por animais peçonhentos por
+100 mil habitantes (incidencia_100k), separadamente para cada animal
+(Serpente, Aranha, Escorpião, Lagarta, Abelha), um período à frente.
+
+O processo tem duas fases, rodadas por dois scripts diferentes:
+
+  FASE 1 — DADOS      backend/pipelines/pipeline_dados_modelos.py
+  FASE 2 — MODELAGEM  backend/pipelines/pipeline_modelagem.py
+
+Tudo é gravado no Postgres local (banco "sinan", schema "modelos"), que sobe
+via docker-compose na raiz do projeto.
+
+
+--------------------------------------------------------------------------------
+ VISÃO GERAL
+--------------------------------------------------------------------------------
+
+  DATASUS/SINAN (pysus)           Portal INMET (ZIP anual por ano)
+        │                                   │
+        │ 1. sinan_etl_raw.py               │ 2. inmet_load_raw.py
+        ▼                                   ▼
+  modelos.bz_sinan_ocorrencias      modelos.bz_inmet_estacoes
+  (1 linha por acidente em SP)      modelos.bz_inmet_horarios
+        │                           (1 linha por estação × hora)
+        │                                   │
+        │                                   │ 3. inmet_transform_clean.py
+        │                                   ▼
+        │                           modelos.bz_inmet_clima_mensal
+        │                           (1 linha por estação × mês)
+        │                                   │
+        │   modelos.sz_municipios ──────────┤ 4. inmet_interpolacao_cidades.py
+        │   (645 municípios: atributos      │    (IDW, 4 estações mais próximas)
+        │    estáticos + geometria)         ▼
+        │                           modelos.bz_pesos_idw
+        │                           modelos.sz_municipios_clima_interpolado
+        │                           (1 linha por município × mês)
+        │                                   │
+        └──────────────┬────────────────────┘
+                       │ 5. pipeline_modelagem.py (query_modelagem)
+                       ▼
+          painel mensal: município × mês × animal
+                       │ 6. ajuste_modelos_unificado.fit_periodo
+                       ▼
+     OLS, GWR, GWR-Adaptativo, GTWR, XGBoost (+ baselines)
+                       │ 7. geospatial.py + persistencia.py
+                       ▼
+               modelos.bz_previsao
+                       │
+                       ▼
+          API FastAPI (/api/modelo) → frontend (mapas + métricas)
+
+Convenção dos prefixos de tabela:
+  stg_ = área temporária de carga (schema "stg")
+  bz_  = dado bruto ou pouco tratado ("bronze")
+  sz_  = dado tratado e pronto para uso ("silver")
+
+
+================================================================================
+ FASE 1 — OBTENÇÃO DOS DADOS  (pipeline_dados_modelos.py)
+================================================================================
+
+O orquestrador chama, em ordem, as 4 etapas abaixo (arquivos em
+backend/pipelines/modelos_dados/). Cada etapa pode ser ligada ou desligada
+comentando a chamada correspondente no bloco __main__.
+
+ATENÇÃO: na versão atual do arquivo, as etapas 1, 2 e 3 estão COMENTADAS e
+só a etapa 4 (interpolação) está ativa. Para uma carga completa do zero,
+descomente as quatro.
+
+--------------------------------------------------------------------------------
+ 1. SINAN — ocorrências de acidentes   (sinan_etl_raw.py → run_sinan_etl)
+--------------------------------------------------------------------------------
+  - Usa a biblioteca pysus para listar e baixar os arquivos do agravo "ANIM"
+    (acidentes por animais peçonhentos) do DATASUS, em parquet, para
+    modelos_dados/dados_sinan/ (pasta ignorada pelo git).
+  - Mantém só as colunas de interesse (data de notificação, data do
+    acidente ANT_DT_ACI, município do acidente ANT_MUNIC_, tipo TP_ACIDENT…)
+    e filtra os acidentes ocorridos em SP (ANT_MUNIC_ começando com "35").
+  - Converte TP_ACIDENT em texto na coluna ANIMAL:
+      1 Serpente · 2 Aranha · 3 Escorpião · 4 Lagarta · 5 Abelha ·
+      6 Outros · 9 Ignorado
+  - CARGA COMPLETA: apaga e recria modelos.bz_sinan_ocorrencias a cada
+    execução (DROP + COPY). Não é incremental.
+
+--------------------------------------------------------------------------------
+ 2. INMET — dados horários das estações   (inmet_load_raw.py → run_inmet_etl)
+--------------------------------------------------------------------------------
+  - Para cada ano entre start_year e end_year, baixa
+    https://portal.inmet.gov.br/uploads/dadoshistoricos/<ANO>.zip
+    para ./.temp_inmet/ (relativo à pasta de onde o script é executado) e
+    extrai os arquivos.
+  - Lê só os CSVs das estações automáticas de SP (*_SP_*.csv). O código da
+    estação vem do nome do arquivo (ex.: INMET_SE_SP_A701_...csv → A701).
+  - Normaliza as colunas por palavra-chave (sem depender do nome exato, que
+    muda entre anos): PRECIPITACAO, PRESSAO_ATM, RADIACAO, TEMP_AR,
+    TEMP_MAX, TEMP_MIN, UMID_MAX, UMID_MIN, UMID_AR. Valores -9999 viram
+    nulos.
+  - Estações (modelos.bz_inmet_estacoes): código, nome, latitude,
+    longitude, altitude, data de fundação, lidos do cabeçalho dos CSVs de
+    UM ano (stations_year). Só são recarregadas quando
+    load_stations=True. Use True na primeira carga e False nas seguintes.
+  - Horários (modelos.bz_inmet_horarios): COPY para a tabela temporária
+    stg.stg_dados_inmet_horarios e depois UPSERT pela chave
+    (DATA_HORA, CODIGO_ESTACAO). Isso torna a etapa INCREMENTAL: rodar de
+    novo o mesmo ano só atualiza as linhas já existentes.
+  - Horário: o INMET publica em UTC e o script NÃO converte para o horário
+    de Brasília.
+
+--------------------------------------------------------------------------------
+ 3. INMET — agregação mensal por estação
+    (inmet_transform_clean.py → atualizar_clima_mensal)
+--------------------------------------------------------------------------------
+  Tudo é feito em SQL dentro do Postgres, em dois níveis:
+
+  Hora → dia (por estação):
+    soma da chuva, média de temperatura/umidade/pressão, soma da radiação,
+    máx/mín de temperatura e umidade, amplitudes (TEMP_MAX − TEMP_MIN e
+    UMID_MAX − UMID_MIN de cada hora).
+    Indicadores diários:
+      dia de chuva          = chuva do dia >= 1 mm        (limite_chuva_mm)
+      dia de calor intenso  = temp. máxima >= 35 °C       (limite_calor_intenso_c)
+
+  Dia → mês (por estação) → modelos.bz_inmet_clima_mensal:
+    precipitacao_total, precipitacao_media, qtd_dias_chuva, pressao_atm,
+    radiacao, temp_ar, temp_max, temp_min, amplitude_t_max/min/media,
+    qtd_dias_calor_intenso, max_seq_dias_chuva (maior sequência de dias
+    seguidos com chuva no mês), max_seq_dias_calor_intenso, umid_max,
+    umid_min, umid_ar, amplitude_u_max/media, n_registros.
+
+  Modo incremental (padrão): reprocessa a partir do último mês já gravado
+  (que normalmente ainda estava incompleto). Use reprocessar_completo=True
+  para refazer tudo ou data_inicio=... para refazer a partir de uma data.
+
+--------------------------------------------------------------------------------
+ 4. Interpolação do clima para os municípios
+    (inmet_interpolacao_cidades.py → atualizar_clima_municipal_interpolado)
+--------------------------------------------------------------------------------
+  Os municípios não têm estação própria. O clima de cada um é estimado
+  pelas estações vizinhas usando IDW (Inverse Distance Weighting, ponderação
+  pelo inverso da distância):
+
+  a) Pesos (modelos.bz_pesos_idw), calculados uma vez e reaproveitados:
+     - distância Haversine (km) entre o centroide (lat/lon) de cada
+       município de modelos.sz_municipios e cada estação;
+     - escolhe as K = 4 estações mais próximas (k_estacoes);
+     - peso_bruto = 1 / distância^p, com p = 2 (idw_power);
+     - os pesos são normalizados para somar 1 em cada município;
+     - se uma estação fica exatamente no centroide, ela recebe peso 1.
+     Só são recalculados se a tabela estiver vazia ou se
+     recalcular_pesos_idw=True (por exemplo, depois de atualizar as estações).
+
+  b) Clima interpolado (modelos.sz_municipios_clima_interpolado):
+     para cada município e mês, valor = Σ (valor_estação × peso) /
+     Σ (peso das estações com valor não nulo naquele mês), para todas as
+     variáveis mensais da etapa 3. Se nenhuma das 4 estações tiver valor,
+     o resultado fica nulo. Também grava n_estacoes,
+     distancia_min_km, distancia_med_km e peso_max (qualidade da
+     interpolação). Incremental do mesmo jeito que a etapa 3.
+
+  PRÉ-REQUISITO: modelos.sz_municipios (645 municípios de SP com código
+  IBGE, lat/lon, população, IDHM, PIB, moradia, vegetação, área,
+  geometria…) precisa existir. Nenhum script do repositório cria essa
+  tabela: ela foi montada à parte.
+
+  Utilitário: modelos_dados/reset_bd.py apaga (TRUNCATE) a tabela
+  sz_municipios_clima_interpolado, para forçar uma reinterpolação completa.
+
+--------------------------------------------------------------------------------
+ Como executar a Fase 1
+--------------------------------------------------------------------------------
+  docker-compose up -d                  # na raiz do projeto
+  cd backend/pipelines
+  PYTHONPATH=$(pwd) ../.venv/bin/python pipeline_dados_modelos.py
+
+  A conexão vem de DATABASE_URL em backend/.env.example (carregado por
+  caminho absoluto dentro do script).
+
+
+================================================================================
+ FASE 2 — AJUSTE DOS MODELOS  (pipeline_modelagem.py)
+================================================================================
+
+Detalhes completos em backend/pipelines/METODOLOGIA.md. Resumo:
+
+--------------------------------------------------------------------------------
+ 5. Montagem do painel   (query_modelagem, em pipeline_modelagem.py)
+--------------------------------------------------------------------------------
+  Para cada animal, monta uma grade COMPLETA município × mês (de 2022-01 até
+  hoje), com:
+    - alvo: número de ocorrências do animal (zero quando não houve
+      nenhuma) e incidencia_100k = ocorrências × 100000 / população;
+    - atributos estáticos de sz_municipios (IDHM, PIB, % rural/urbana,
+      moradia, favelas, densidade, altitude, vegetação, área, % homens…);
+    - clima mensal interpolado (etapa 4);
+    - distância até a capital e distância até o litoral (calculadas em
+      Python).
+  O vínculo SINAN ↔ município é ANT_MUNIC_ = sz_municipios.codigo, e
+  clima ↔ município é codigo_municipio = codigo.
+
+--------------------------------------------------------------------------------
+ 6. Ajuste   (modelos_modelagem/ajuste_modelos_unificado.py → fit_periodo)
+--------------------------------------------------------------------------------
+  Roda para cada combinação animal × periodicidade (mes, trimestre,
+  semestre, ano), com as janelas definidas em CADENCE_CONFIG:
+
+    Cadência    Treino              Teste               Forecast (entrada → previsto)
+    mês         2022-01 a 2025-12   2026-01 a 2026-08   2026-09 → 2026-10
+    trimestre   2022T1 a 2024T4     2025T1 a 2026T1     2026T2  → 2026T3
+    semestre    2022S1 a 2024S2     2025S1 a 2025S2     2026S1  → 2026S2
+    ano         2022 a 2023         2024 a 2025         2026    → 2027
+
+  a) Agregação (aggregate_period): o painel mensal vira trimestre, semestre
+     ou ano. Somas para acumulados (chuva, dias de chuva/calor, ocorrências),
+     médias para temperatura/umidade/pressão/radiação, máx/mín para
+     extremos. A incidência é recalculada depois da soma.
+
+  b) Variáveis derivadas: sazonalidade (periodo_sin/periodo_cos), clima do
+     período anterior (_l1), termos quadráticos de clima, log de variáveis
+     socioeconômicas, lag espacial (inc_viz = média da incidência dos 5
+     municípios mais próximos) e incidência do período anterior (inc_l1).
+
+  c) Alvo: y_next = incidência do PRÓXIMO período do mesmo município, ou
+     seja, os modelos aprendem a prever um período à frente.
+
+  d) Seleção de variáveis (utils_modelagem.fit_predict_lasso_base_models):
+     LassoCV com validação cruzada temporal + stepwise bidirecional por AIC
+     (até 20 variáveis), repetido em janelas móveis do treino. Ficam as
+     variáveis selecionadas com mais frequência, e a frequência de cada uma
+     é registrada como "estabilidade".
+
+  e) Modelos:
+     - OLS global: uma única regressão linear para todo o estado.
+     - GWR (gwr.py), kernel gaussiano com banda fixa em km, escolhida por
+       grid search com LOOCV.
+     - GWR-Adaptativo: banda = k vizinhos mais próximos, escolhida por
+       golden section search com LOOCV.
+     - GTWR (gtwr.py): peso espacial × peso temporal exp(−tau·dt²), com k_s
+       e tau escolhidos por golden search com LOOCV.
+     - XGBoost (xgboost_modelo.py): árvores com gradient boosting.
+       Hiperparâmetros por grid search com validação temporal rolling-origin
+       dentro do treino (cada um dos 4 últimos períodos é previsto com um
+       modelo ajustado em todos os anteriores). A interpretação é feita por valores SHAP (TreeSHAP), gravados
+       em bz_previsao.shap e exibidos na aba "Interpretação SHAP" do
+       frontend.
+     - Baselines (só para comparação): zero,
+       persistência (repetir o último valor) e média histórica do município.
+
+  f) Avaliação no TESTE: MSE, RMSE, MAE, R², ganho sobre o baseline de média
+     municipal e Índice de Moran dos resíduos (sobrou autocorrelação
+     espacial?).
+
+  g) Forecast: cada modelo recebe as variáveis do forecast_period da tabela
+     acima (o último período com dado) e prevê o período SEGUINTE. Exemplo:
+     mês com forecast_period 2026-06 → previsão para 2026-07. O frontend
+     mostra o período previsto e, ao lado, os casos observados no
+     forecast_period ("casos no mês/trimestre/... anterior").
+
+  Unidades nos mapas: os modelos preveem INCIDÊNCIA (/100 mil hab.). O
+  geospatial.py (entrada="incidencia") converte para casos: casos_* =
+  nº de casos e casos_inc_* = incidência. Até 2026-10-29 a incidência era
+  tratada como nº de casos e dividida pela população de novo, o que gerava
+  previsões de casos ~8x maiores e um ranking que favorecia municípios
+  pequenos. No mapa de teste, o observado comparado ao predito também passou
+  a ser o do período previsto (y_next), e não mais o do período de entrada.
+
+--------------------------------------------------------------------------------
+ 7. Saída   (geospatial.py + persistencia.py)
+--------------------------------------------------------------------------------
+  - GeoJSONs por município (observado, predito, resíduo e forecast), já com
+    escala de cor, gerados a partir da geometria de sz_municipios.
+  - persist_results_periodo grava uma linha por método × periodicidade em
+    modelos.bz_previsao (métricas, hiperparâmetros, Moran, variáveis
+    selecionadas e GeoJSONs). Cada execução adiciona linhas novas (a
+    chave inclui data_processamento) e não apaga as anteriores.
+  - A API (backend/app/api/modelo_routes.py) entrega sempre a execução
+    mais recente de cada combinação animal/método/periodicidade.
+
+--------------------------------------------------------------------------------
+ Como executar a Fase 2
+--------------------------------------------------------------------------------
+  cd backend/pipelines
+  PYTHONPATH=$(pwd) ../.venv/bin/python pipeline_modelagem.py
+
+  Para rodar só parte do processo, edite animais_para_processar e
+  CADENCES_ATIVAS no próprio arquivo.
+
+
+================================================================================
+ ORDEM RECOMENDADA PARA ATUALIZAR TUDO
+================================================================================
+  1. docker-compose up -d
+  2. pipeline_dados_modelos.py com as etapas 1–4 descomentadas
+       - primeira carga: load_stations=True e recalcular_pesos_idw=True
+       - cargas seguintes: os dois como False (modo incremental)
+  3. pipeline_modelagem.py
+  4. Subir backend e frontend (./local_start.sh) e conferir os mapas.
+
+

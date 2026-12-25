@@ -701,6 +701,25 @@ def carregar_dados_horarios_incremental(
 
     dataframe = dataframe[colunas_ordem]
 
+    # O mesmo (DATA_HORA, CODIGO_ESTACAO) pode vir em mais de um CSV do ano
+    # (ex.: 2026 traz arquivos parciais sobrepostos da mesma estação) — sem
+    # deduplicar, o UPSERT falha com "ON CONFLICT DO UPDATE command cannot
+    # affect row a second time". Mantém a linha com mais medições não nulas.
+    chave = ["DATA_HORA", "CODIGO_ESTACAO"]
+    n_antes = len(dataframe)
+    dataframe = (
+        dataframe
+        .assign(_n_validos=dataframe.drop(columns=chave).notna().sum(axis=1))
+        .sort_values("_n_validos", ascending=False, kind="stable")
+        .drop_duplicates(subset=chave, keep="first")
+        .drop(columns="_n_validos")
+    )
+    if len(dataframe) < n_antes:
+        logger.info(
+            "Removidas %s linhas horárias duplicadas por (DATA_HORA, CODIGO_ESTACAO).",
+            f"{n_antes - len(dataframe):,}",
+        )
+
     dataframe = dataframe.replace(
         {
             np.nan: None,

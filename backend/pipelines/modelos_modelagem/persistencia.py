@@ -283,6 +283,13 @@ def persist_results_periodo(engine, animal: str, tipo_periodo: str, result: dict
     -- de uma mesma execução (a seleção de variáveis acontece uma vez só,
     -- antes de ajustar cada modelo) — NULL para baselines.
     ALTER TABLE modelos.bz_previsao ADD COLUMN IF NOT EXISTS estabilidade_variaveis JSONB;
+
+    -- Interpretação SHAP (só XGBoost): importância média |SHAP|, direção e
+    -- curva de dependência resumida por variável, calculadas no teste.
+    -- Hiperparâmetros escolhidos do XGBoost ficam em xgb_params. NULL para
+    -- os demais métodos.
+    ALTER TABLE modelos.bz_previsao ADD COLUMN IF NOT EXISTS shap JSONB;
+    ALTER TABLE modelos.bz_previsao ADD COLUMN IF NOT EXISTS xgb_params JSONB;
     """
 
     with engine.connect() as conn:
@@ -309,9 +316,9 @@ def persist_results_periodo(engine, animal: str, tipo_periodo: str, result: dict
             "moran_meses_signif": int(row["meses_signif"])    if not pd.isna(row["meses_signif"])  else None,
         }
 
-    # Geojsons só existem para os 4 métodos "reais" (baselines não geram mapa).
-    GEOJSON_PREFIX = {"ols": "ols", "gwr": "gwr", "gwr_adaptativo": "gwra", "gtwr": "gtwr"}
-    MORAN_LABEL = {"ols": "OLS", "gwr": "GWR", "gwr_adaptativo": "GWR_ADAPTATIVO", "gtwr": "GTWR"}
+    # Geojsons só existem para os métodos "reais" (baselines não geram mapa).
+    GEOJSON_PREFIX = {"ols": "ols", "gwr": "gwr", "gwr_adaptativo": "gwra", "gtwr": "gtwr", "xgboost": "xgb"}
+    MORAN_LABEL = {"ols": "OLS", "gwr": "GWR", "gwr_adaptativo": "GWR_ADAPTATIVO", "gtwr": "GTWR", "xgboost": "XGBOOST"}
 
     now = datetime.now(timezone.utc)
 
@@ -326,6 +333,7 @@ def persist_results_periodo(engine, animal: str, tipo_periodo: str, result: dict
             gwr_bandwidth_km, gwr_bandwidth_k,
             gtwr_bandwidth_s, gtwr_tau,
             coeficientes, estabilidade_variaveis,
+            shap, xgb_params,
             moran_i_medio, moran_p_sim_medio, moran_meses_signif,
             geojson_observado, geojson_predito,
             geojson_residuo, geojson_forecast
@@ -336,6 +344,7 @@ def persist_results_periodo(engine, animal: str, tipo_periodo: str, result: dict
             :mse, :rmse, :mae, :r2, :gain,
             :gbwkm, :gbwk, :gtbw, :gttau,
             :coef, :estab,
+            :shap, :xgbp,
             :mi, :mp, :ms,
             :gobs, :gpred, :gres, :gfc
         )
@@ -368,6 +377,8 @@ def persist_results_periodo(engine, animal: str, tipo_periodo: str, result: dict
                 "gtbw": entry.get("bandwidth_s"), "gttau": entry.get("tau"),
                 "coef": json.dumps(pesos) if pesos is not None else None,
                 "estab": json.dumps(estabilidade) if estabilidade is not None else None,
+                "shap": json.dumps(entry["shap"]) if entry.get("shap") is not None else None,
+                "xgbp": json.dumps(entry["xgb_params"]) if entry.get("xgb_params") is not None else None,
                 "mi": moran["moran_i_medio"], "mp": moran["moran_p_sim_medio"], "ms": moran["moran_meses_signif"],
                 "gobs": geojsons.get(f"{prefixo_geo}_obs") if prefixo_geo else None,
                 "gpred": geojsons.get(f"{prefixo_geo}_pred") if prefixo_geo else None,

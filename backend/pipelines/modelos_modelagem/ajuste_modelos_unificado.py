@@ -43,11 +43,11 @@ import pandas as pd
 import statsmodels.api as sm
 from libpysal.weights import full2W
 from esda.moran import Moran
-from xgboost import XGBRegressor
 
 from modelos_modelagem.utils_modelagem import fit_predict_lasso_base_models, calc_metrics
 from modelos_modelagem.gwr import fit_predict_gwr
 from modelos_modelagem.gtwr import fit_predict_gtwr, anomes_to_month_index
+from modelos_modelagem.xgboost_modelo import fit_predict_xgboost, predict_xgboost
 
 warnings.filterwarnings("ignore")
 
@@ -362,17 +362,23 @@ def _split_train(model_df, inicio_treino, fim_treino, inicio_teste, fim_teste):
 
 
 def _build_test_geo(df_pred, pred_col, last_period):
-    cols = ["id_municipio", "periodo", "total_ocorrencias", "y_t", "y_next", pred_col]
+    """Mapa de teste das linhas de `last_period`. Os modelos preveem
+    `y_next` (incidência do período SEGUINTE), então o observado comparado
+    ao predito também é `y_next` — antes era `y_t` (incidência do próprio
+    `last_period`), o que comparava períodos diferentes no mapa de razão.
+    `observado`/`predito` ficam em incidência (/100 mil hab.); a conversão
+    para casos é feita em geospatial.build_geojsons(entrada="incidencia")."""
+    cols = ["id_municipio", "periodo", "total_ocorrencias", "y_next", pred_col]
     out = (
         df_pred.loc[df_pred["periodo"] == last_period, cols]
-        .rename(columns={"y_t": "observado", pred_col: "predito"})
+        .rename(columns={"y_next": "observado", pred_col: "predito"})
         .copy()
     )
     out[["observado", "predito", "total_ocorrencias"]] = (
         out[["observado", "predito", "total_ocorrencias"]].astype(float)
     )
-    out["residuo"] = out["y_next"].astype(float) - out["predito"]
-    return out.drop(columns=["y_next"]).set_index("id_municipio").sort_index()
+    out["residuo"] = out["observado"] - out["predito"]
+    return out.set_index("id_municipio").sort_index()
 
 
 def _build_forecast_geo(forecast_df, yhat, metodo, forecast_period):
@@ -532,19 +538,15 @@ def fit_periodo(
     selected_features = sel["selected_features"]
     rolling_selection_df = pd.DataFrame(rolling_records)
 
-    # ── Baseline XGBoost: mesmas selected_features e mesma imputação
-    # (reaproveita sel["imputer"], já ajustado em train_df[selected_features])
-    # usadas pelo OLS/GWR/GTWR — comparação justa, sem busca de
-    # hiperparâmetros própria (não é um "método" novo, é só mais um baseline
-    # de referência, ao lado de zero/persistência/média municipal) ─────────
-    X_train_xgb = sel["imputer"].transform(train_df[selected_features])
-    X_test_xgb = sel["imputer"].transform(test_df[selected_features])
-    xgb_model = XGBRegressor(
-        n_estimators=200, max_depth=4, learning_rate=0.05,
-        subsample=0.8, colsample_bytree=0.8, random_state=42, n_jobs=-1,
+    # ── XGBoost: era um baseline com hiperparâmetros fixos; agora é um
+    # modelo de fato (ver xgboost_modelo.py), com busca de hiperparâmetros
+    # por holdout temporal e interpretação via SHAP. Usa as mesmas
+    # selected_features e a mesma imputação (sel["imputer"]) do OLS/GWR/GTWR
+    # — comparação justa entre os métodos. ─────────────────────────────────
+    xgb_out = fit_predict_xgboost(
+        train_df, test_df, selected_features, sel["imputer"], target_col="y_next",
     )
-    xgb_model.fit(X_train_xgb, train_df["y_next"].astype(float).values)
-    yhat_xgb = np.maximum(0, xgb_model.predict(X_test_xgb).astype(float))
+    yhat_xgb = xgb_out["yhat"]
 
     # ── Estabilidade das variáveis: com que frequência cada candidata foi
     # selecionada entre as janelas rolling, e se sobreviveu tanto ao corte
@@ -596,6 +598,7 @@ def fit_periodo(
     X_fc_ols = pd.DataFrame(sel["imputer"].transform(X_fc_raw), columns=selected_features, index=forecast_df.index)
     X_fc_ols = sm.add_constant(X_fc_ols, has_constant="add")
     yhat_ols_forecast = np.maximum(0, sel["ols"].predict(X_fc_ols).astype(float))
+    yhat_xgb_forecast = predict_xgboost(xgb_out, X_fc_raw)
 
     # ── Modelos espaciais (GWR fixo, GWR adaptativo, GTWR) ──────────────────
     coords_fc = forecast_df[["longitude", "latitude"]].astype(float).values
@@ -723,6 +726,7 @@ def fit_periodo(
         moran_por_periodo(y_true - yhat_gwr, "GWR"),
         moran_por_periodo(y_true - yhat_gwra, "GWR_ADAPTATIVO"),
         moran_por_periodo(y_true - yhat_gtwrgauss, "GTWR"),
+        moran_por_periodo(y_true - yhat_xgb, "XGBOOST"),
     ]
     moran_por_periodo_df = pd.concat(moran_dfs, ignore_index=True)
     moran_resumo = (
@@ -738,11 +742,11 @@ def fit_periodo(
         ("Baseline zero", yhat_zero, 0),
         ("Baseline persistência", yhat_persist, 0),
         ("Baseline média municipal", yhat_hist, 0),
-        ("Baseline XGBoost", yhat_xgb, len(selected_features)),
         ("OLS Global", yhat_ols, len(selected_features)),
         ("GWR (Gaussiano)", yhat_gwr, len(selected_features)),
         ("GWR-Adaptativo", yhat_gwra, len(selected_features)),
         ("GTWR - Gaussiano", yhat_gtwrgauss, len(selected_features)),
+        ("XGBoost", yhat_xgb, len(selected_features)),
     ]
     df_eval = pd.DataFrame([
         calc_metrics(y_true, yhat, modelo=nome, test_period=test_period_label,
@@ -767,11 +771,11 @@ def fit_periodo(
         "Baseline zero": "baseline_zero",
         "Baseline persistência": "baseline_persistencia",
         "Baseline média municipal": "baseline_media_municipal",
-        "Baseline XGBoost": "baseline_xgboost",
         "OLS Global": "ols",
         "GWR (Gaussiano)": "gwr",
         "GWR-Adaptativo": "gwr_adaptativo",
         "GTWR - Gaussiano": "gtwr",
+        "XGBoost": "xgboost",
     }
     modelos_detalhados = []
     for _, linha in df_eval.iterrows():
@@ -779,7 +783,12 @@ def fit_periodo(
         entry = {
             "metodo": metodo_key,
             "nome": linha["modelo"],
-            "tipo": "baseline" if metodo_key.startswith("baseline") else ("global" if metodo_key == "ols" else "local"),
+            "tipo": (
+                "baseline" if metodo_key.startswith("baseline")
+                else "global" if metodo_key == "ols"
+                else "nao_linear" if metodo_key == "xgboost"
+                else "local"
+            ),
             "n_features": int(linha["n_features"]),
             "mse": float(linha["MSE"]),
             "rmse": float(linha["RMSE"]),
@@ -794,6 +803,10 @@ def fit_periodo(
         elif metodo_key == "gtwr":
             entry["bandwidth_s"] = gtwrgauss_out.get("bw_s")
             entry["tau"] = gtwrgauss_out.get("tau")
+        elif metodo_key == "xgboost":
+            entry["xgb_params"] = xgb_out["best_params"]
+            entry["shap"] = xgb_out["shap"]
+            entry["estabilidade_variaveis"] = estabilidade_variaveis_json
         if metodo_key in pesos_variaveis:
             entry["pesos"] = pesos_variaveis[metodo_key]
             entry["estabilidade_variaveis"] = estabilidade_variaveis_json
@@ -805,10 +818,10 @@ def fit_periodo(
     for col, yhat in [
         ("pred_zero", yhat_zero), ("pred_persistencia", yhat_persist), ("pred_media_municipal", yhat_hist),
         ("pred_ols", yhat_ols), ("pred_gwr", yhat_gwr), ("pred_gwr_adaptativo", yhat_gwra),
-        ("pred_gtwr", yhat_gtwrgauss),
+        ("pred_gtwr", yhat_gtwrgauss), ("pred_xgboost", yhat_xgb),
     ]:
         df_pred[col] = yhat
-        if col.startswith(("pred_ols", "pred_gwr", "pred_gtwr")):
+        if col.startswith(("pred_ols", "pred_gwr", "pred_gtwr", "pred_xgboost")):
             df_pred[col.replace("pred_", "erro_")] = df_pred["y_next"] - yhat
 
     return {
@@ -836,15 +849,18 @@ def fit_periodo(
         "geo_gwr_teste": _build_test_geo(df_pred, "pred_gwr", test_last_period),
         "geo_gwra_teste": _build_test_geo(df_pred, "pred_gwr_adaptativo", test_last_period),
         "geo_gtwr_teste": _build_test_geo(df_pred, "pred_gtwr", test_last_period),
+        "geo_xgb_teste": _build_test_geo(df_pred, "pred_xgboost", test_last_period),
 
         "geo_ols_forecast": _build_forecast_geo(forecast_df, yhat_ols_forecast, "ols_global", forecast_period),
         "geo_gwr_forecast": _build_forecast_geo(forecast_df, yhat_gwr_forecast, "gwr", forecast_period),
         "geo_gwra_forecast": _build_forecast_geo(forecast_df, yhat_gwra_forecast, "gwr_adaptativo", forecast_period),
         "geo_gtwr_forecast": _build_forecast_geo(forecast_df, yhat_gtwrgauss_forecast, "gtwr", forecast_period),
+        "geo_xgb_forecast": _build_forecast_geo(forecast_df, yhat_xgb_forecast, "xgboost", forecast_period),
 
         "artifacts": {
             "gwra_bandwidth_k": bandwidth_s,
             "gtwr_bandwidth_s": gtwrgauss_out.get("bw_s"),
             "gtwr_tau": gtwrgauss_out.get("tau"),
+            "xgb_params": xgb_out["best_params"],
         },
     }

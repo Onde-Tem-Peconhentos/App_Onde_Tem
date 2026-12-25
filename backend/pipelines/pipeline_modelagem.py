@@ -589,23 +589,34 @@ df_distancias = _build_distancia_features(df_plot)
 # Os das demais periodicidades foram dimensionados para o histórico
 # disponível (2022–2026): poucos anos completos, então "ano" em particular
 # roda com uma janela rolling mínima e deve ser tratado como exploratório.
+# Atualizado em 2026-10-29 com a carga do SINAN publicada em set/2026 (casos
+# completos até ago/2026; clima INMET até set/2026); "mes" atualizado de novo
+# em 2026-11-16 (SINAN publicado em 29/10: casos completos até set/2026,
+# out/2026 parcial; clima até out/2026). Regra: forecast_period =
+# último período com casos completos (as variáveis dele preveem o seguinte);
+# a última linha de teste é o período anterior a ele (seu y_next é o próprio
+# forecast_period, já observado).
 CADENCE_CONFIG = {
     "mes": dict(
         inicio_treino=202201, fim_treino=202512,
-        inicio_teste=202601, fim_teste=202604,
-        forecast_period=202606,
+        inicio_teste=202601, fim_teste=202608,
+        forecast_period=202609,
         rolling_window_periods=6, rolling_min_train_periods=3,
     ),
     "trimestre": dict(
         inicio_treino=20221, fim_treino=20244,
-        inicio_teste=20251, fim_teste=20254,
+        inicio_teste=20251, fim_teste=20261,
         forecast_period=20262,
         rolling_window_periods=4, rolling_min_train_periods=2,
     ),
     "semestre": dict(
         inicio_treino=20221, fim_treino=20242,
         inicio_teste=20251, fim_teste=20252,
-        forecast_period=20262,
+        # forecast_period = último período COM dado (as variáveis dele
+        # preveem o seguinte). Era 20262, um semestre ainda sem nenhum
+        # dado (SINAN vai até ago/2026), o que alimentava o forecast com
+        # zero casos e clima imputado.
+        forecast_period=20261,
         rolling_window_periods=3, rolling_min_train_periods=2,
     ),
     "ano": dict(
@@ -638,17 +649,22 @@ for animal in animais_para_processar:
             **cfg,
         )
 
-        # GeoJSONs — teste
-        ols_obs, ols_pred, ols_res = build_geojsons(df_plot, result["geo_ols_teste"], target="casos")
-        gwr_obs, gwr_pred, gwr_res = build_geojsons(df_plot, result["geo_gwr_teste"], target="casos")
-        gwra_obs, gwra_pred, gwra_res = build_geojsons(df_plot, result["geo_gwra_teste"], target="casos")
-        gtwr_obs, gtwr_pred, gtwr_res = build_geojsons(df_plot, result["geo_gtwr_teste"], target="casos")
+        # GeoJSONs — teste. Os modelos preveem incidência (/100 mil hab.), não
+        # contagem: entrada="incidencia" faz o geospatial converter para casos
+        # (antes a incidência era tratada como nº de casos e dividida pela
+        # população de novo).
+        ols_obs, ols_pred, ols_res = build_geojsons(df_plot, result["geo_ols_teste"], target="casos", entrada="incidencia")
+        gwr_obs, gwr_pred, gwr_res = build_geojsons(df_plot, result["geo_gwr_teste"], target="casos", entrada="incidencia")
+        gwra_obs, gwra_pred, gwra_res = build_geojsons(df_plot, result["geo_gwra_teste"], target="casos", entrada="incidencia")
+        gtwr_obs, gtwr_pred, gtwr_res = build_geojsons(df_plot, result["geo_gtwr_teste"], target="casos", entrada="incidencia")
+        xgb_obs, xgb_pred, xgb_res = build_geojsons(df_plot, result["geo_xgb_teste"], target="casos", entrada="incidencia")
 
         # GeoJSONs — forecast
-        ols_fc = build_geojson_forecast(df_plot, result["geo_ols_forecast"], target="casos")
-        gwr_fc = build_geojson_forecast(df_plot, result["geo_gwr_forecast"], target="casos")
-        gwra_fc = build_geojson_forecast(df_plot, result["geo_gwra_forecast"], target="casos")
-        gtwr_fc = build_geojson_forecast(df_plot, result["geo_gtwr_forecast"], target="casos")
+        ols_fc = build_geojson_forecast(df_plot, result["geo_ols_forecast"], target="casos", entrada="incidencia")
+        gwr_fc = build_geojson_forecast(df_plot, result["geo_gwr_forecast"], target="casos", entrada="incidencia")
+        gwra_fc = build_geojson_forecast(df_plot, result["geo_gwra_forecast"], target="casos", entrada="incidencia")
+        gtwr_fc = build_geojson_forecast(df_plot, result["geo_gtwr_forecast"], target="casos", entrada="incidencia")
+        xgb_fc = build_geojson_forecast(df_plot, result["geo_xgb_forecast"], target="casos", entrada="incidencia")
 
         persist_results_periodo(
             engine=engine,
@@ -660,6 +676,7 @@ for animal in animais_para_processar:
                 "gwr_obs":       gwr_obs,      "gwr_pred":  gwr_pred,  "gwr_res":  gwr_res,  "gwr_forecast":  gwr_fc,
                 "gwra_obs":      gwra_obs,     "gwra_pred": gwra_pred, "gwra_res": gwra_res, "gwra_forecast": gwra_fc,
                 "gtwr_obs":      gtwr_obs,     "gtwr_pred": gtwr_pred, "gtwr_res": gtwr_res, "gtwr_forecast": gtwr_fc,
+                "xgb_obs":       xgb_obs,      "xgb_pred":  xgb_pred,  "xgb_res":  xgb_res,  "xgb_forecast":  xgb_fc,
             },
         )
 

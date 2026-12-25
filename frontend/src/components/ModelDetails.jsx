@@ -5,10 +5,12 @@ import VariableCategoryChart from "./VariableCategoryChart";
 import ModelMetrics from "./ModelMetrics";
 import ModelComparisonTable from "./ModelComparisonTable";
 import PrevisaoMunicipio from "./PrevisaoMunicipio";
+import ShapPanel from "./ShapPanel";
+import DecisionTreeIcon from "./DecisionTreeIcon";
 import styles from "../pages/styles/Modelos.module.css";
 import { useModeloGeo } from "../hooks/useModeloGeo";
 import { COVARIAVEIS } from "../data/variaveis";
-import { formatPeriodo } from "../utils/periodo";
+import { formatPeriodo, nextPeriodo, nomePeriodo } from "../utils/periodo";
 
 
 const GeoPlot = lazy(() => import("./GeoPlot.jsx"));
@@ -18,6 +20,22 @@ function buildFormula(metodo, selectedFeatures = []) {
   // escolhido — km fixo vs. k vizinhos), então usa a mesma notação.
   const isGWR = ["gwr", "gwr_adaptativo"].includes(metodo?.toLowerCase());
   const isGTWR = metodo?.toLowerCase() === "gtwr";
+  const isXGB = metodo?.toLowerCase() === "xgboost";
+
+  // XGBoost não tem coeficientes: mostra a decomposição aditiva SHAP da
+  // predição (valor base φ0 + contribuição φk de cada variável).
+  if (isXGB) {
+    if (!selectedFeatures.length) {
+      return "\\hat{y}_i = \\phi_0 + \\sum_k \\phi_k(x_i)";
+    }
+    const termos = selectedFeatures
+      .map((sigla) => {
+        const label = COVARIAVEIS[sigla]?.sigla || sigla;
+        return `\\phi_{\\text{${label.replace(/_/g, "\\_")}}}(x_i)`;
+      })
+      .join(" + ");
+    return `\\hat{y}_i = \\phi_0 + ${termos}`;
+  }
 
   if (!selectedFeatures.length) {
     if (isGWR) {
@@ -62,6 +80,7 @@ function ModelDetails({ model, filters }) {
   if (!model) return null;
 
   const filtersReady = !!(filters.animal && filters.modelo && filters.tempo);
+  const isXGB = filters.modelo?.toLowerCase() === "xgboost";
 
   const { razao, previsao, metrics, loading, error } = useModeloGeo({
     animal:  filtersReady ? filters.animal  : null,
@@ -73,6 +92,11 @@ function ModelDetails({ model, filters }) {
   if (loading) return <div>Carregando dados do modelo...</div>;
   if (error)   return <div>Erro: {error}</div>;
 
+  // `forecast_month` é o último período com dado observado: o modelo usa as
+  // variáveis dele para prever o período SEGUINTE (ver nextPeriodo).
+  const periodoPrevisto = formatPeriodo(nextPeriodo(metrics?.forecast_month, filters.tempo), filters.tempo);
+  const periodoAnterior = formatPeriodo(metrics?.forecast_month, filters.tempo);
+
   return (
     <section className={styles.modelSection}>
       <div className={styles.modelContent}>
@@ -82,10 +106,20 @@ function ModelDetails({ model, filters }) {
           <div className={styles.introText}>
             <p className={styles.paragraph}>{model.descricaoParagrafos[0]}</p>
           </div>
-          <aside className={styles.basicFormulaCard}>
-            <div className={styles.basicFormulaLabel}>Formulação do método</div>
-            <BlockMath math={model.formulaBasica} />
-          </aside>
+          {isXGB ? (
+            <aside className={`${styles.basicFormulaCard} ${styles.methodIconCard}`}>
+              <div className={styles.basicFormulaLabel}>Árvore de decisão</div>
+              <DecisionTreeIcon />
+              <span className={styles.methodIconCaption}>
+                Soma de muitas árvores, cada uma corrigindo o erro das anteriores
+              </span>
+            </aside>
+          ) : (
+            <aside className={styles.basicFormulaCard}>
+              <div className={styles.basicFormulaLabel}>Formulação do método</div>
+              <BlockMath math={model.formulaBasica} />
+            </aside>
+          )}
         </div>
 
         {model.descricaoParagrafos.slice(1).map((paragrafo, idx) => (
@@ -95,7 +129,9 @@ function ModelDetails({ model, filters }) {
 
         <PrevisaoMunicipio
           data={previsao}
-          forecastPeriodo={formatPeriodo(metrics?.forecast_month, filters.tempo)}
+          forecastPeriodo={periodoPrevisto}
+          periodoAnterior={periodoAnterior}
+          nomeUnidade={nomePeriodo(filters.tempo)}
         />
 
         <h2 className={styles.modelTitle} style={{ marginTop: 36, marginBottom: 16 }}>
@@ -129,7 +165,7 @@ function ModelDetails({ model, filters }) {
 
           <div className={styles.periodoInfoItem}>
             <span className={styles.periodoInfoLabel}>Previsão (fora da amostra)</span>
-            <strong>{formatPeriodo(metrics?.forecast_month, filters.tempo)}</strong>
+            <strong>{periodoPrevisto}</strong>
             <span className={styles.periodoInfoDesc}>
               Projeção pro período seguinte ao teste — ainda sem valor real pra comparar.
             </span>
@@ -159,29 +195,40 @@ function ModelDetails({ model, filters }) {
         </div>
 
         <div>
-          <ModelMetrics metrics={metrics} />
+          <ModelMetrics metrics={metrics} metodo={filters.modelo} />
         </div>
 
-        <div className={styles.formulaWrapper}>
-          <div className={styles.formulaLabel}>Especificação do modelo</div>
-          <div className={styles.formulaCard}>
-            <BlockMath math={buildFormula(filters.modelo, metrics?.meta?.selected_features)} />
+        {/* XGBoost não tem coeficientes: em vez da especificação do modelo e
+            dos cards de variáveis, mostra só a interpretação SHAP. */}
+        {isXGB ? (
+          <div className={styles.descriptionSection}>
+            <h3 className={styles.sectionTitle}>Interpretação SHAP</h3>
+            <ShapPanel shap={metrics?.shap} />
           </div>
-        </div>
+        ) : (
+          <>
+            <div className={styles.formulaWrapper}>
+              <div className={styles.formulaLabel}>Especificação do modelo</div>
+              <div className={styles.formulaCard}>
+                <BlockMath math={buildFormula(filters.modelo, metrics?.meta?.selected_features)} />
+              </div>
+            </div>
 
-        <div className={styles.descriptionSection}>
-          <h3 className={styles.sectionTitle}>Variáveis Selecionadas</h3>
-          <p className={styles.mapCaption}>
-            Seleção por Lasso + stepwise bidirecional por AIC, repetida em
-            janelas móveis dentro do treino; só entram aqui as variáveis mais
-            frequentes entre essas janelas. Clique num card pra ver o
-            coeficiente e a estabilidade de cada uma.
-          </p>
-          <VariablesList metrics={metrics} metodo={filters.modelo} />
-          <div className={styles.categoryChartBelowList}>
-            <VariableCategoryChart metrics={metrics} />
-          </div>
-        </div>
+            <div className={styles.descriptionSection}>
+              <h3 className={styles.sectionTitle}>Variáveis Selecionadas</h3>
+              <p className={styles.mapCaption}>
+                Seleção por Lasso + stepwise bidirecional por AIC, repetida em
+                janelas móveis dentro do treino; só entram aqui as variáveis mais
+                frequentes entre essas janelas. Clique num card pra ver o
+                coeficiente e a estabilidade de cada uma.
+              </p>
+              <VariablesList metrics={metrics} metodo={filters.modelo} tempo={filters.tempo} />
+              <div className={styles.categoryChartBelowList}>
+                <VariableCategoryChart metrics={metrics} />
+              </div>
+            </div>
+          </>
+        )}
 
         <div className={styles.descriptionSection}>
           <ModelComparisonTable

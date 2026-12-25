@@ -52,6 +52,9 @@ export function useModeloGeo({ animal, metodo, periodo }) {
             // — null em linhas gravadas antes dessas colunas existirem.
             pesos_variaveis: json.pesos_variaveis,
             estabilidade_variaveis: json.estabilidade_variaveis,
+
+            // Interpretação SHAP (só XGBoost) — null nos demais métodos.
+            shap: json.shap,
           }
         });
 

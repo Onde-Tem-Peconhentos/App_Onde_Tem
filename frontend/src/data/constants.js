@@ -48,6 +48,18 @@ export const MODELOS = [
     formula: String.raw`y_i = \beta_0(u_i,v_i,t_i) + \beta_1(u_i,v_i,t_i)\,POPFAV_i + \beta_2(u_i,v_i,t_i)\,ALT_i + \beta_3(u_i,v_i,t_i)\,VEG_i + \beta_4(u_i,v_i,t_i)\,AREA_i + \beta_5(u_i,v_i,t_i)\,PREC_i + \varepsilon_i`,
     variaveis: ["POPFAV", "ALT", "VEG", "AREA", "PREC"],
   },
+  {
+    value: "xgboost",
+    label: "XGBoost",
+    titulo: "XGBoost (Extreme Gradient Boosting)",
+    descricaoParagrafos: [
+      "O XGBoost (Chen e Guestrin, 2016) é um método de aprendizado de máquina baseado em gradient boosting de árvores de decisão. A predição é a soma das saídas de muitas árvores rasas, ajustadas em sequência: cada nova árvore corrige os erros residuais das anteriores. Diferente do OLS e da GWR, ele não assume uma relação linear entre as variáveis e a incidência — captura automaticamente não linearidades (ex.: uma faixa ótima de temperatura) e interações entre variáveis.",
+      "Usa as mesmas variáveis selecionadas para os demais modelos, e seus hiperparâmetros (profundidade das árvores, taxa de aprendizado, número de árvores e peso mínimo por folha) são escolhidos por validação temporal dentro do período de treino. Como não há coeficientes, a interpretação é feita com valores SHAP (Lundberg e Lee, 2017): cada predição é decomposta na soma das contribuições de cada variável, mostrando quanto e em que direção cada uma empurrou a incidência prevista.",
+    ],
+    formulaBasica: String.raw`\hat{y}_i = \sum_{m=1}^{M} f_m(x_i), \quad f_m \in \mathcal{F}\ (\text{árvores})`,
+    formula: String.raw`\hat{y}_i = \phi_0 + \sum_{k=1}^{p}\phi_k(x_i)`,
+    variaveis: [],
+  },
 ];
 
 export const ANIMAIS = [

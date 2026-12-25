@@ -7,6 +7,7 @@ const METODO_LABELS = {
   gwr: "GWR (Gaussiano)",
   gwr_adaptativo: "GWR-Adaptativo",
   gtwr: "GTWR (Espaço-Temporal)",
+  xgboost: "XGBoost",
   baseline_zero: "Baseline: zero",
   baseline_persistencia: "Baseline: persistência",
   baseline_media_municipal: "Baseline: média municipal",
@@ -115,7 +116,7 @@ export default function ModelSummaryPanel() {
               <p className={styles.mapCaption}>
                 Média da linha mais recente de cada combinação (animal ×
                 cadência × método). "Vitórias" = quantas vezes o método teve
-                o menor MSE entre os 8 métodos, nessas combinações.
+                o menor RMSE entre os 8 métodos, nessas combinações.
               </p>
 
               <h4 className={styles.categoryChartTitle}>Geral</h4>

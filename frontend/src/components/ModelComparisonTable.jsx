@@ -7,16 +7,16 @@ const METODO_LABELS = {
   gwr: "GWR (Gaussiano)",
   gwr_adaptativo: "GWR-Adaptativo",
   gtwr: "GTWR (Espaço-Temporal)",
+  xgboost: "XGBoost",
   baseline_zero: "Baseline: zero",
   baseline_persistencia: "Baseline: persistência",
   baseline_media_municipal: "Baseline: média municipal",
   baseline_xgboost: "Baseline: XGBoost",
 };
 
-// baseline_xgboost fica fora deste set de propósito: diferente dos outros
-// 3 baselines (triviais, sem features), ele usa as mesmas selected_features
-// dos modelos reais — então o "gain vs. média municipal" dele é uma
-// comparação válida e relevante, não deve ficar escondido como "—".
+// Só os 3 baselines triviais (sem features). O XGBoost deixou de ser
+// baseline (hoje é o método "xgboost") e tem seu ganho exibido normalmente;
+// linhas antigas "baseline_xgboost" não são mais retornadas pela API.
 const METODOS_BASELINE = new Set(["baseline_zero", "baseline_persistencia", "baseline_media_municipal"]);
 
 function fmt(v, digits = 3) {
@@ -133,7 +133,7 @@ export default function ModelComparisonTable({ animal, tipoPeriodo, metodoSeleci
     return null;
   }
 
-  const linhas = [...resultados].sort((a, b) => (a.mse ?? Infinity) - (b.mse ?? Infinity));
+  const linhas = [...resultados].sort((a, b) => (a.rmse ?? Infinity) - (b.rmse ?? Infinity));
   const melhorMetodo = linhas[0]?.metodo;
   const metodoFiltro = metodoSelecionado?.toLowerCase();
 
@@ -146,7 +146,7 @@ export default function ModelComparisonTable({ animal, tipoPeriodo, metodoSeleci
         {/* Todos os modelos e baselines para o animal e período selecionados
         acima. Todas as métricas abaixo são calculadas sobre o conjunto de{" "}
         <strong>teste</strong> (nunca visto no ajuste do modelo) — nunca de
-        treino. Ordenado por MSE (menor é melhor); em <strong>negrito</strong>,
+        treino. Ordenado por RMSE (menor é melhor); em <strong>negrito</strong>,
         o modelo escolhido no filtro "Modelo" (detalhado acima). */}
       </p>
 
@@ -155,7 +155,7 @@ export default function ModelComparisonTable({ animal, tipoPeriodo, metodoSeleci
           <thead>
             <tr>
               <th>Modelo</th>
-              <th>MSE (teste)</th>
+              <th>RMSE (teste)</th>
               <th>R² (teste)</th>
               <th>Ganho vs. média mun.</th>
               <th>Bandwidth</th>
@@ -176,7 +176,7 @@ export default function ModelComparisonTable({ animal, tipoPeriodo, metodoSeleci
                     {isMelhor && <span className={styles.comparisonBadgeBest}>melhor</span>}
                     {isSelecionado && <span className={styles.comparisonBadgeSelected}>selecionado</span>}
                   </td>
-                  <td>{fmt(row.mse)}</td>
+                  <td>{fmt(row.rmse)}</td>
                   <td>{fmt(row.r2)}</td>
                   <td>{METODOS_BASELINE.has(row.metodo) ? "—" : fmtPercent(row.gain_vs_media_municipal)}</td>
                   <td className={styles.comparisonBandwidthCell}><BandwidthCell row={row} /></td>

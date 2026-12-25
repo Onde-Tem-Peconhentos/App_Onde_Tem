@@ -13,7 +13,8 @@ export default function ModelMetrics(props) {
   const data = props.metrics?.metrics ? props.metrics : props;
   
   const m = data.metrics || {};
-  const hp = data.hyperparams || {};
+  // O hook (useModeloGeo) entrega os hiperparâmetros dentro de `metrics`.
+  const hp = data.hyperparams || m.hyperparams || {};
   const metodo = data.metodo || "";
 
   if (!m || Object.keys(m).length === 0) {
@@ -49,6 +50,7 @@ export default function ModelMetrics(props) {
       gwr: "GWR (Gaussiano)",
       gwr_adaptativo: "GWR Adaptativo",
       gtwr: "GTWR (Espaço-Temporal)",
+      xgboost: "XGBoost",
     };
     return names[methodStr?.toLowerCase()] || "Modelo";
   };
@@ -63,7 +65,7 @@ export default function ModelMetrics(props) {
       <div className={styles.grid}>
         {/* 1. Métricas de Desempenho (Sempre aparecem) */}
         <MetricCard label="R² (Teste)" value={m.r2} />
-        <MetricCard label="MSE (Teste)" value={m.mse} />
+        <MetricCard label="RMSE (Teste)" value={m.rmse} />
         <MetricCard label="Ganho vs Média Mun. (Teste)" value={m.gain_vs_media_municipal} isPercent={true} />
 
         {/* 2. Índice de Moran (Se o backend tiver calculado para este modelo) */}

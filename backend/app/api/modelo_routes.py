@@ -19,7 +19,7 @@ def get_modelo(animal: str, metodo: str, tipo_periodo: str):
     Parameters
     ----------
     animal       : Nome do animal (ex: "Serpente")
-    metodo       : Método usado ("ols", "gwr", "gwr_adaptativo", "gtwr")
+    metodo       : Método usado ("ols", "gwr", "gwr_adaptativo", "gtwr", "xgboost")
     tipo_periodo : Tipo do período (ex: "Mês")
     """
     with engine.connect() as conn:
@@ -50,7 +50,9 @@ def get_modelo(animal: str, metodo: str, tipo_periodo: str):
                 test_month_fim,
                 test_last_month,
                 coeficientes,
-                estabilidade_variaveis
+                estabilidade_variaveis,
+                shap,
+                xgb_params
             FROM modelos.bz_previsao
             WHERE animal       = :animal
               AND metodo       = :metodo
@@ -115,6 +117,9 @@ def get_modelo(animal: str, metodo: str, tipo_periodo: str):
             "gwr_bandwidth_k":     row_dict["gwr_bandwidth_k"],
             "gtwr_bandwidth_s":    row_dict["gtwr_bandwidth_s"],
             "gtwr_tau":            row_dict["gtwr_tau"],
+            # Hiperparâmetros escolhidos do XGBoost (max_depth, learning_rate,
+            # n_estimators, min_child_weight). None para os demais métodos.
+            "xgb_params":          parse_geo(row_dict["xgb_params"]),
         },
 
         "meta": {
@@ -136,6 +141,10 @@ def get_modelo(animal: str, metodo: str, tipo_periodo: str):
         # Estabilidade de cada variável do modelo final: em quantas janelas
         # rolling de seleção ela apareceu. None para linhas antigas.
         "estabilidade_variaveis": parse_geo(row_dict["estabilidade_variaveis"]),
+
+        # Interpretação SHAP (só XGBoost): importância média |SHAP|, direção
+        # e curva de dependência por variável. None para os demais métodos.
+        "shap": parse_geo(row_dict["shap"]),
     }
 
 
@@ -161,6 +170,10 @@ def get_modelo_comparativo(tipo_periodo: str = "Semestre", animal: str | None = 
             forecast_month, data_processamento
         FROM modelos.bz_previsao
         WHERE tipo_periodo = :tipo_periodo
+          -- baseline_xgboost: linhas antigas, de quando o XGBoost era
+          -- baseline. Hoje ele é o método "xgboost" (com busca de
+          -- hiperparâmetros e SHAP) — exibir os dois duplicaria o modelo.
+          AND metodo <> 'baseline_xgboost'
     """
     params = {"tipo_periodo": tipo_periodo}
     if animal:
@@ -209,10 +222,11 @@ def get_modelo_resumo():
             SELECT DISTINCT ON (tipo_periodo, animal, metodo)
                 tipo_periodo, animal, metodo, mse, rmse, mae, r2, gain_vs_media_municipal
             FROM modelos.bz_previsao
+            WHERE metodo <> 'baseline_xgboost'
             ORDER BY tipo_periodo, animal, metodo, data_processamento DESC
         ),
         ranked AS (
-            SELECT *, RANK() OVER (PARTITION BY tipo_periodo, animal ORDER BY mse ASC) AS rk
+            SELECT *, RANK() OVER (PARTITION BY tipo_periodo, animal ORDER BY rmse ASC) AS rk
             FROM latest
         )
         SELECT tipo_periodo, metodo,
